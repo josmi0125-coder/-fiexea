@@ -61,6 +61,7 @@
   function setAdmin(isAdmin, uid) {
     if (!isAdmin) { reset(); return; }
     adminUser = uid;
+    ensureMetricsButton();
     const group = document.getElementById('fiexeaAdminMenu');
     if (group && !document.getElementById('trialAdminOpen')) {
       const button = document.createElement('button'); button.id = 'trialAdminOpen'; button.type = 'button';
@@ -73,6 +74,8 @@
     adminUser = null; claimedUser = null; revision++;
     if (dialog.open) dialog.close();
     document.getElementById('trialAdminOpen')?.remove();
+    document.getElementById('fiexeaMetricsOpen')?.remove();
+    if (metricsDialog.open) metricsDialog.close();
     get('trialAdminRows').replaceChildren(); get('trialAdminSummary').replaceChildren(); get('trialAdminStatus').textContent = '';
   }
   dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
@@ -80,5 +83,71 @@
   get('trialAdminFilter').addEventListener('change', () => { page = 0; load(); });
   get('trialAdminPrev').addEventListener('click', () => { if (page) { page--; load(); } });
   get('trialAdminNext').addEventListener('click', () => { page++; load(); });
-  window.FiexeaTrials = { trackGuest, claim, setAdmin, reset };
+
+  const metricsDialog = document.createElement('dialog');
+  metricsDialog.id = 'fiexeaMetricsDialog';
+  metricsDialog.innerHTML = `<header><h2>Resumen general FIEXEA</h2><button type="button" data-metrics-close>Cerrar</button></header>
+    <p class="trial-admin-note">Datos de producción de Stripe y registros de prueba. Las cuentas y pagos de prueba no se cuentan como clientes ni ingresos reales.</p>
+    <div id="fiexeaMetricsStatus" role="status" aria-live="polite"></div>
+    <div id="fiexeaMetricsCards" class="fiexea-metrics-grid"></div>
+    <h3>Ingresos cobrados · últimos 12 meses</h3><div id="fiexeaRevenueChart" class="fiexea-revenue-chart"></div>
+    <h3>Pruebas gratuitas</h3><div id="fiexeaTrialMetrics" class="fiexea-metrics-grid"></div>
+    <p class="trial-admin-note">Importes en euros. Solo facturas pagadas en modo real; los cobros históricos anteriores a la activación del registro no aparecen automáticamente.</p>
+    <button type="button" id="fiexeaMetricsRefresh">Actualizar datos</button>`;
+  document.body.appendChild(metricsDialog);
+  const metricGet = id => metricsDialog.querySelector('#' + id);
+  const euro = cents => (Number(cents || 0) / 100).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
+  const metricCard = (label,value) => `<div><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+  async function loadMetrics() {
+    if (!adminUser) return;
+    metricGet('fiexeaMetricsStatus').textContent = 'Consultando datos seguros…';
+    try {
+      const data = await rpc('fiexea_admin_metrics', {});
+      if (!adminUser) return;
+      const cards = [
+        ['Usuarios registrados',data.registered_users],
+        ['Clientes con cobros reales',data.paid_customers],
+        ['Suscripciones activas',data.active_subscriptions],
+        ['Pruebas de Stripe',data.trialing_subscriptions],
+        ['Canceladas',data.canceled_subscriptions],
+        ['Cancelación programada',data.scheduled_cancellations],
+        ['Pagos pendientes o fallidos',data.past_due_subscriptions],
+        ['Facturas cobradas',data.paid_invoices],
+        ['Ingresos cobrados',euro(data.revenue_cents_total)],
+        ['Facturas con fallos',data.failed_invoices]
+      ];
+      metricGet('fiexeaMetricsCards').innerHTML = cards.map(([k,v])=>metricCard(k,v ?? 0)).join('');
+      const months = Array.isArray(data.revenue_months) ? data.revenue_months : [];
+      const max = Math.max(1,...months.map(m=>Number(m.revenue_cents)||0));
+      metricGet('fiexeaRevenueChart').innerHTML = months.length ? months.map(m=>{
+        const amount=Number(m.revenue_cents)||0, width=Math.max(1,amount/max*100);
+        const label=String(m.month||'');
+        return `<div class="fiexea-revenue-row"><span>${esc(label)}</span><div class="fiexea-revenue-track"><i style="width:${width}%"></i></div><strong>${esc(euro(amount))}</strong></div>`;
+      }).join('') : '<p>Sin cobros reales registrados todavía.</p>';
+      metricGet('fiexeaTrialMetrics').innerHTML = [
+        ['Pruebas de invitado registradas',data.guest_trials],
+        ['Pruebas vigentes',data.guest_trials_active],
+        ['Pruebas caducadas',data.guest_trials_expired],
+        ['Cuentas creadas sin pago',data.guest_trials_registered],
+        ['Convertidas a pago',data.guest_trials_converted]
+      ].map(([k,v])=>metricCard(k,v ?? 0)).join('');
+      metricGet('fiexeaMetricsStatus').textContent = 'Actualizado: ' + date(data.generated_at);
+    } catch (error) {
+      metricGet('fiexeaMetricsStatus').textContent = 'No se pudieron cargar las métricas: ' + error.message;
+    }
+  }
+  metricsDialog.querySelector('[data-metrics-close]').addEventListener('click',()=>metricsDialog.close());
+  metricGet('fiexeaMetricsRefresh').addEventListener('click',loadMetrics);
+  function ensureMetricsButton() {
+    const group=document.getElementById('fiexeaAdminMenu');
+    if(group && !document.getElementById('fiexeaMetricsOpen')) {
+      const button=document.createElement('button');
+      button.id='fiexeaMetricsOpen';button.type='button';
+      button.innerHTML='<span class="menu-icon" aria-hidden="true">📈</span>Resumen general<span class="more-menu-description">Usuarios, clientes reales, cobros, cancelaciones y pruebas.</span>';
+      button.addEventListener('click',()=>{if(!adminUser)return;metricsDialog.showModal();loadMetrics();});
+      group.appendChild(button);
+    }
+  }
+
+    window.FiexeaTrials = { trackGuest, claim, setAdmin, reset };
 })();

@@ -106,6 +106,8 @@
       if (!adminUser) return;
       const cards = [
         ['Usuarios registrados',data.registered_users],
+        ['Cuentas internas de prueba',data.internal_test_accounts],
+        ['Suscripciones de test',data.test_subscriptions],
         ['Clientes con cobros reales',data.paid_customers],
         ['Suscripciones activas',data.active_subscriptions],
         ['Pruebas de Stripe',data.trialing_subscriptions],
